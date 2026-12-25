@@ -141,74 +141,39 @@ licensing information</a>.</small></p>
 <?php
 //jump back into php
 
-//grab certain values from the PHP GET object
-$numdice = $_GET["numdice"];   //number of dice
-$numprec = $_GET["numprec"];   //number of precincts
-$csv     = $_GET["csv"];       //flag for pasteable output
-
-/* if nothing is passed, set default number of dice and precincts.  If
-   things are passed validate them. */
-if (!isset($numdice) && !isset($numprec)) {
-   $numdice = 2;               //default number of dice
-   $numprec = 13;	       //default number of precincts
-} else {
-
-   /* Here is a bunch of validation logic to check vars to make sure
-      they're positive integers and in the proper ranges.
-      validDigits() makes sure a returned string is a positive integer
-      (not a char or float). */
-
-   //validate $numdice
-   if (validDigits($numdice)) {
-      $err_numdice = 0;   //is valid, no error
-   } else {
-      $err_numdice = 1;   //is not valid, we have an error
-      $skipall     = 1;   //need to skip things because of error
+// Keep the partition in integer arithmetic. Casting an out-of-range count
+// would otherwise silently change the number of precincts or roll outcomes.
+$positiveCount = static function ($value) {
+   if (!is_string($value) || !preg_match('/\A[0-9]+\z/', $value)) {
+      return null;
    }
+   $digits = ltrim($value, '0');
+   $number = (int) $digits;
+   return $number > 0 && (string) $number === $digits ? $number : null;
+};
 
-   //validate $numprec
-   if (validDigits($numprec)) {
-      $err_numprec = 0;   //is valid, no error
-   } else {
-      $err_numprec = 1;   //is not valid, we have an error
-      $skipall     = 1;   //need to skip things because of error
-   }
+$defaults = !isset($_GET['numdice']) && !isset($_GET['numprec']);
+$numdice = $defaults ? 2 : $positiveCount($_GET['numdice'] ?? null);
+$numprec = $defaults ? 13 : $positiveCount($_GET['numprec'] ?? null);
+$csv = $_GET['csv'] ?? '0';
 
-   //validate $csv
-   if (isset($csv)) {     //check if it is set and a valid digit
-      if (validDigits($csv)) {
-         if ($csv == "1" || $csv == "0") {
-            $err_csv = 0; //is valid "1" or "0" digit
-         } else {
-            $err_csv = 1; //is some other digit, we have an error
-            $skipall = 1; //need to skip things because of error
-         }
-      } else {
-         $err_csv = 1;    //is not valid, we have an error
-         $skipall = 1;    //need to skip things because of error
-      }
-   } else {
-      $csv  = 0;          //if not set, default is no pasteable results
-   }
+// 10 to the power of n needs n + 1 decimal digits, including its leading 1.
+$maxdice = strlen((string) PHP_INT_MAX) - 1;
+$err_numdice = $numdice === null || $numdice > $maxdice;
+$err_numprec = $numprec === null;
+// Padded flag values such as 01 were accepted by the original form.
+$err_csv = !is_string($csv) || !preg_match('/\A0*[01]\z/', $csv);
+$csv = $err_csv ? 0 : (int) $csv;
+$err_int = false;
+$skipall = $err_numdice || $err_numprec || $err_csv;
 
-}
-
-//calculate a few things we'll need later, only if no errors
-if (!isset($skipall)) {
-   $range = pow(10,$numdice);                 //range is 10**$numdice
-   $intmod   = $range % $numprec;             //numbers left over
-   $intmodp  = ($intmod / $range) * 100;      //left overs in %
-   $interval = $range / $numprec;             //numbers per bin
-   $intervalr= ($range - $intmod) / $numprec; //rounded interval
-}
-
-//if the interval < 1, then tell user to use more dice
-if ($interval < 1) {
-   $skipall = 1;	       //set flag to skip bin calc
-   $err_int = 1;               //set interval error flag
-} else {
-   $skipall = 0;               //set flag not to skip bin calc
-   $err_int = 0;               //set interval error flag negative
+if (!$skipall) {
+   $range = 10 ** $numdice;
+   $intmod = $range % $numprec;
+   $intmodp = ($intmod / $range) * 100;
+   $intervalr = intdiv($range, $numprec);
+   $err_int = $intervalr === 0;
+   $skipall = $err_int;
 }
 
 //jump out of PHP again
@@ -414,7 +379,7 @@ print "<pre>
 
        !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 	     The number of dice you provided is invalid.
-		    It must be a positive integer.
+		    It must be a positive integer no greater than $maxdice.
        !!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!!
 
 </pre>";
@@ -445,8 +410,7 @@ print "<pre>
 }
 
 //set up stuff to get timestamp on this here file
-$f = "dicebins.php";   //file location
-$attribs = stat("$f"); //get file attributes
+$attribs = stat(__FILE__);
 //parse modification date attribute using date() function
 $ftime = date("Y-m-d H:i:s T",$attribs[10]);
 
@@ -471,36 +435,3 @@ if ($csv == 0 || $err_csv) {
 
 //print HTML footer
 print "</body>\n</html>\n";
-
-
-/* ******************************** */
-/* FUNCTIONS BELOW, NO MORE DISPLAY */
-/* ******************************** */
-
-//function to check for a valid positive integer
-function validDigits($var)
-{
-   //it's not valid if it is empty
-   if(IsEmpty($var)) return false;
-
-   //if it is numeric and not a float, then it's an integer
-   if(is_numeric($var) && !preg_match('/[^\d]+/',$var)) return true;
-
-   return false; //must not be digits
-} 
-
-//function to check if var is empty or not
-function IsEmpty($var)
-{
-   if(!isset($var)) return true; //if not set, it's empty
-   $type=gettype($var);          //get the type in a string
-
-   //check against empty versions of each type
-   if($type == "string" && trim($var) == '') return true;
-   if($type == "array" && $var == array()) return true;
-   if($type == "object" && $var == (object)0) return true;
-   if($type == "NULL") return true;
-   return false; //must not be empty
-} 
-
-?>
